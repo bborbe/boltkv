@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: update github.com/bborbe/errors to v1.7.1, github.com/bborbe/kv to v1.21.31, github.com/bborbe/sentry to v1.11.1, github.com/bborbe/service to v1.12.2, github.com/onsi/ginkgo/v2 to v2.35.0
+
 ## v1.17.1
 
 - chore: remove 20 stale vulnerability ignore IDs
