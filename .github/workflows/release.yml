@@ -13,6 +13,10 @@ permissions:
 
 jobs:
   goreleaser:
+    # `release: published` fires for pre-releases too, and goreleaser would push
+    # a cask for that tag — overwriting the stable cask with a pre-release. The
+    # cask channel is stable-only; a pre-release publishes assets, not a cask.
+    if: github.event.release.prerelease == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
