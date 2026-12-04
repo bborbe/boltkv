@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: publish the six CLIs as a Homebrew cask from a GoReleaser release
+
 ## v1.17.1
 
 - chore: remove 20 stale vulnerability ignore IDs

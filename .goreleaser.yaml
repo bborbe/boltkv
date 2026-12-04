@@ -1,0 +1,159 @@
+version: 2
+
+# The six CLIs this repo ships — one build each, all from the same tag.
+project_name: boltkv
+
+builds:
+  - id: bolt-bucket-delete
+    binary: bolt-bucket-delete
+    main: ./cmd/bolt-bucket-delete
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+  - id: bolt-bucket-list
+    binary: bolt-bucket-list
+    main: ./cmd/bolt-bucket-list
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+  - id: bolt-value-delete
+    binary: bolt-value-delete
+    main: ./cmd/bolt-value-delete
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+  - id: bolt-value-get
+    binary: bolt-value-get
+    main: ./cmd/bolt-value-get
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+  - id: bolt-value-list
+    binary: bolt-value-list
+    main: ./cmd/bolt-value-list
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+  - id: bolt-value-set
+    binary: bolt-value-set
+    main: ./cmd/bolt-value-set
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+# ONE archive per os/arch carrying all six binaries. The cask format has a
+# single url/sha256 per platform, so a cask installing six binaries can only
+# work when they all live in the same archive — separate archives would give
+# the cask six urls and no way to pick.
+archives:
+  - id: boltkv
+    ids:
+      - bolt-bucket-delete
+      - bolt-bucket-list
+      - bolt-value-delete
+      - bolt-value-get
+      - bolt-value-list
+      - bolt-value-set
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: "checksums.txt"
+
+release:
+  github:
+    owner: bborbe
+    name: boltkv
+
+  # `mode` governs the release NOTES only. This workflow is triggered by
+  # `release: published`, so the Release already exists with notes from the
+  # auto-release step. Keep them; `append` would stack goreleaser's generated
+  # commit list underneath on every run.
+  mode: keep-existing
+
+  # Retry safety. Assets upload before the cask step, so a run that fails at
+  # the cask leaves them behind and the next attempt dies with
+  # `422 Validation Failed [Code:already_exists]` until they are deleted by hand.
+  # This makes goreleaser delete and re-upload on 422.
+  replace_existing_artifacts: true
+
+homebrew_casks:
+  - name: boltkv
+    description: "Read and write BoltDB buckets and values from the command line"
+    homepage: "https://github.com/bborbe/boltkv"
+    repository:
+      owner: bborbe
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    commit_author:
+      name: goreleaser-bot
+      email: goreleaser@benjamin-borbe.de
+    # All six CLIs from the one archive above. `binaries` is the multi-binary
+    # key: every name listed is installed into the cask's bin directory.
+    binaries:
+      - bolt-bucket-delete
+      - bolt-bucket-list
+      - bolt-value-delete
+      - bolt-value-get
+      - bolt-value-list
+      - bolt-value-set
+    # The binaries are unsigned; strip the download quarantine so they run
+    # without a Gatekeeper "unidentified developer" prompt on first use.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/bolt-bucket-delete"], must_succeed: false
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/bolt-bucket-list"], must_succeed: false
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/bolt-value-delete"], must_succeed: false
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/bolt-value-get"], must_succeed: false
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/bolt-value-list"], must_succeed: false
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/bolt-value-set"], must_succeed: false
+          end
