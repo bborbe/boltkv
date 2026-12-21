@@ -6,14 +6,20 @@ package boltkv
 
 import (
 	"context"
+	stderrors "errors"
 	"os"
 	"path"
+	"time"
 
 	"github.com/bborbe/errors"
 	libkv "github.com/bborbe/kv"
 	"github.com/golang/glog"
 	bolt "go.etcd.io/bbolt"
 )
+
+// openLockRetryInterval bounds how long one bolt.Open attempt waits for the
+// file lock before the context is checked for cancellation.
+const openLockRetryInterval = 100 * time.Millisecond
 
 type contextKey string
 
@@ -31,11 +37,47 @@ func OpenFile(ctx context.Context, path string, fn ...ChangeOptions) (DB, error)
 	for _, f := range fn {
 		f(&options)
 	}
-	db, err := bolt.Open(path, 0600, &options)
-	if err != nil {
-		return nil, errors.Wrapf(ctx, err, "open %s failed", path)
+	var timeoutCh <-chan time.Time
+	if options.Timeout > 0 {
+		timeoutTimer := time.NewTimer(options.Timeout)
+		defer timeoutTimer.Stop()
+		timeoutCh = timeoutTimer.C
 	}
-	return NewDB(db), nil
+	attemptTimeout := openLockRetryInterval
+	if options.Timeout > 0 && options.Timeout < attemptTimeout {
+		attemptTimeout = options.Timeout
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Wrapf(ctx, err, "open %s cancelled", path)
+		}
+		if timeoutCh != nil {
+			select {
+			case <-timeoutCh:
+				return nil, errors.Wrapf(ctx, bolt.ErrTimeout, "open %s failed", path)
+			default:
+			}
+		}
+		attempt := options
+		attempt.Timeout = attemptTimeout
+		db, err := bolt.Open(path, 0600, &attempt)
+		if err == nil {
+			return NewDB(db), nil
+		}
+		if !stderrors.Is(err, bolt.ErrTimeout) {
+			return nil, errors.Wrapf(ctx, err, "open %s failed", path)
+		}
+		retryTimer := time.NewTimer(attemptTimeout)
+		select {
+		case <-ctx.Done():
+			retryTimer.Stop()
+			return nil, errors.Wrapf(ctx, ctx.Err(), "open %s cancelled", path)
+		case <-timeoutCh:
+			retryTimer.Stop()
+			return nil, errors.Wrapf(ctx, bolt.ErrTimeout, "open %s failed", path)
+		case <-retryTimer.C:
+		}
+	}
 }
 
 func OpenDir(ctx context.Context, dir string, fn ...ChangeOptions) (DB, error) {
