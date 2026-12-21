@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: `boltkv.OpenFile` (and `OpenDir`/`OpenTemp`) now observe the context while waiting for the bbolt file lock, retrying `bolt.Open` with a 100ms lock timeout so SIGINT/SIGTERM exits promptly instead of hanging.
+
 ## v1.18.2
 
 - chore: update github.com/bborbe/errors to v1.7.3, github.com/bborbe/kv to v1.21.33, github.com/bborbe/sentry to v1.11.3, github.com/bborbe/service to v1.12.4

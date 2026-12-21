@@ -5,17 +5,41 @@
 package boltkv_test
 
 import (
+	"bufio"
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+	"testing"
+	"time"
 
 	"github.com/bborbe/errors"
 	libkv "github.com/bborbe/kv"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	bolt "go.etcd.io/bbolt"
 
 	"github.com/bborbe/boltkv"
 )
+
+// TestHoldFlockHelper is re-executed as a subprocess by the OpenFile
+// cancellation test. It holds the bbolt file lock until killed.
+func TestHoldFlockHelper(t *testing.T) {
+	path := os.Getenv("BOLTKV_TEST_HOLD_FLOCK")
+	if path == "" {
+		return
+	}
+	db, err := bolt.Open(path, 0600, nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "hold flock: %v\n", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+	fmt.Println("locked")
+	select {}
+}
 
 var _ = Describe("DB", func() {
 	var ctx context.Context
@@ -39,6 +63,33 @@ var _ = Describe("DB", func() {
 		})
 		It("returns no error", func() {
 			Expect(err).To(BeNil())
+		})
+	})
+	Context("OpenFile when another process holds the flock", func() {
+		It("returns an error within 1s when ctx is cancelled", func() {
+			dbPath := filepath.Join(GinkgoT().TempDir(), "bolt.db")
+			//nolint:gosec // re-executes the test binary itself with a fixed -test.run argument
+			holder := exec.Command(os.Args[0], "-test.run=^TestHoldFlockHelper$")
+			holder.Env = append(os.Environ(), "BOLTKV_TEST_HOLD_FLOCK="+dbPath)
+			holderOut, pipeErr := holder.StdoutPipe()
+			Expect(pipeErr).To(BeNil())
+			Expect(holder.Start()).To(Succeed())
+			DeferCleanup(func() {
+				_ = holder.Process.Kill()
+				_ = holder.Wait()
+			})
+			line, readErr := bufio.NewReader(holderOut).ReadString('\n')
+			Expect(readErr).To(BeNil())
+			Expect(strings.TrimSpace(line)).To(Equal("locked"))
+
+			cancelCtx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			time.AfterFunc(100*time.Millisecond, cancel)
+			started := time.Now()
+			_, openErr := boltkv.OpenFile(cancelCtx, dbPath)
+			Expect(openErr).To(HaveOccurred())
+			Expect(errors.Is(openErr, context.Canceled)).To(BeTrue())
+			Expect(time.Since(started)).To(BeNumerically("<", time.Second))
 		})
 	})
 	Context("Remove", func() {
