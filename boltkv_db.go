@@ -37,25 +37,29 @@ func OpenFile(ctx context.Context, path string, fn ...ChangeOptions) (DB, error)
 	for _, f := range fn {
 		f(&options)
 	}
-	var deadline time.Time
+	var timeoutCh <-chan time.Time
 	if options.Timeout > 0 {
-		deadline = time.Now().Add(options.Timeout)
+		timeoutTimer := time.NewTimer(options.Timeout)
+		defer timeoutTimer.Stop()
+		timeoutCh = timeoutTimer.C
+	}
+	attemptTimeout := openLockRetryInterval
+	if options.Timeout > 0 && options.Timeout < attemptTimeout {
+		attemptTimeout = options.Timeout
 	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, errors.Wrapf(ctx, err, "open %s cancelled", path)
 		}
-		attempt := options
-		attempt.Timeout = openLockRetryInterval
-		if !deadline.IsZero() {
-			remaining := time.Until(deadline)
-			if remaining <= 0 {
+		if timeoutCh != nil {
+			select {
+			case <-timeoutCh:
 				return nil, errors.Wrapf(ctx, bolt.ErrTimeout, "open %s failed", path)
-			}
-			if remaining < attempt.Timeout {
-				attempt.Timeout = remaining
+			default:
 			}
 		}
+		attempt := options
+		attempt.Timeout = attemptTimeout
 		db, err := bolt.Open(path, 0600, &attempt)
 		if err == nil {
 			return NewDB(db), nil
@@ -63,13 +67,15 @@ func OpenFile(ctx context.Context, path string, fn ...ChangeOptions) (DB, error)
 		if !stderrors.Is(err, bolt.ErrTimeout) {
 			return nil, errors.Wrapf(ctx, err, "open %s failed", path)
 		}
-		if !deadline.IsZero() && !time.Now().Before(deadline) {
-			return nil, errors.Wrapf(ctx, bolt.ErrTimeout, "open %s failed", path)
-		}
+		retryTimer := time.NewTimer(attemptTimeout)
 		select {
 		case <-ctx.Done():
+			retryTimer.Stop()
 			return nil, errors.Wrapf(ctx, ctx.Err(), "open %s cancelled", path)
-		case <-time.After(openLockRetryInterval):
+		case <-timeoutCh:
+			retryTimer.Stop()
+			return nil, errors.Wrapf(ctx, bolt.ErrTimeout, "open %s failed", path)
+		case <-retryTimer.C:
 		}
 	}
 }

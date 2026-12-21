@@ -6,6 +6,7 @@ package boltkv_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -68,19 +69,8 @@ var _ = Describe("DB", func() {
 	Context("OpenFile when another process holds the flock", func() {
 		It("returns an error within 1s when ctx is cancelled", func() {
 			dbPath := filepath.Join(GinkgoT().TempDir(), "bolt.db")
-			//nolint:gosec // re-executes the test binary itself with a fixed -test.run argument
-			holder := exec.Command(os.Args[0], "-test.run=^TestHoldFlockHelper$")
-			holder.Env = append(os.Environ(), "BOLTKV_TEST_HOLD_FLOCK="+dbPath)
-			holderOut, pipeErr := holder.StdoutPipe()
-			Expect(pipeErr).To(BeNil())
-			Expect(holder.Start()).To(Succeed())
-			DeferCleanup(func() {
-				_ = holder.Process.Kill()
-				_ = holder.Wait()
-			})
-			line, readErr := bufio.NewReader(holderOut).ReadString('\n')
-			Expect(readErr).To(BeNil())
-			Expect(strings.TrimSpace(line)).To(Equal("locked"))
+			stopHolder := startFlockHolder(dbPath)
+			defer stopHolder()
 
 			cancelCtx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -90,6 +80,33 @@ var _ = Describe("DB", func() {
 			Expect(openErr).To(HaveOccurred())
 			Expect(errors.Is(openErr, context.Canceled)).To(BeTrue())
 			Expect(time.Since(started)).To(BeNumerically("<", time.Second))
+		})
+		It("returns ErrTimeout promptly when Options.Timeout expires", func() {
+			dbPath := filepath.Join(GinkgoT().TempDir(), "bolt.db")
+			stopHolder := startFlockHolder(dbPath)
+			defer stopHolder()
+
+			started := time.Now()
+			_, openErr := boltkv.OpenFile(
+				context.Background(),
+				dbPath,
+				func(options *bolt.Options) {
+					options.Timeout = 150 * time.Millisecond
+				},
+			)
+			Expect(openErr).To(HaveOccurred())
+			Expect(errors.Is(openErr, bolt.ErrTimeout)).To(BeTrue())
+			Expect(time.Since(started)).To(BeNumerically("<", time.Second))
+		})
+	})
+	Context("OpenFile when the path cannot be opened", func() {
+		It("returns immediately without retrying", func() {
+			dbPath := filepath.Join(GinkgoT().TempDir(), "missing", "bolt.db")
+			started := time.Now()
+			_, openErr := boltkv.OpenFile(context.Background(), dbPath)
+			Expect(openErr).To(HaveOccurred())
+			Expect(errors.Is(openErr, bolt.ErrTimeout)).To(BeFalse())
+			Expect(time.Since(started)).To(BeNumerically("<", 500*time.Millisecond))
 		})
 	})
 	Context("Remove", func() {
@@ -236,4 +253,31 @@ var _ = Describe("DB", func() {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return errors.Is(err, os.ErrNotExist) == false
+}
+
+// startFlockHolder launches a subprocess that holds the bbolt file lock on
+// dbPath and returns a function that stops it.
+func startFlockHolder(dbPath string) func() {
+	//nolint:gosec // re-executes the test binary itself with a fixed -test.run argument
+	holder := exec.Command(os.Args[0], "-test.run=^TestHoldFlockHelper$")
+	holder.Env = append(os.Environ(), "BOLTKV_TEST_HOLD_FLOCK="+dbPath)
+	holderOut, pipeErr := holder.StdoutPipe()
+	ExpectWithOffset(1, pipeErr).To(BeNil())
+	var errBuf bytes.Buffer
+	holder.Stderr = &errBuf
+	ExpectWithOffset(1, holder.Start()).To(Succeed())
+	stop := func() {
+		_ = holder.Process.Kill()
+		_ = holder.Wait()
+	}
+	line, readErr := bufio.NewReader(holderOut).ReadString('\n')
+	if readErr != nil || strings.TrimSpace(line) != "locked" {
+		stop()
+		Fail(fmt.Sprintf(
+			"flock holder did not start: %v (stderr: %s)",
+			readErr,
+			errBuf.String(),
+		))
+	}
+	return stop
 }
