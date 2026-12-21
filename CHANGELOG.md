@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v1.18.3
 
 - fix: `boltkv.OpenFile` (and `OpenDir`/`OpenTemp`) now observe the context while waiting for the bbolt file lock, retrying `bolt.Open` with a 100ms lock timeout so SIGINT/SIGTERM exits promptly instead of hanging.
 
